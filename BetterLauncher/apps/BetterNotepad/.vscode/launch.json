@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Notepad (x64)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "Build x64 Debug",
+      "program": "${workspaceFolder}/bin/x64/Debug/net8.0-windows/win-x64/BetterNotepad.exe",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}
