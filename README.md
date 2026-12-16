@@ -70,7 +70,7 @@ The ImGui edition checks the latest GitHub release for `updates.txt) and uses it
 2. Build the project with `build.ps1`.
 3. Run `make-update.ps1` from `BetterLauncher_ImGui`.
 4. Create a GitHub release and upload every file generated in the `release` folder.
-5. Publish it as the latest release (not a draft or pre-release).
+5. Publish it as the latest release (not a draft or pre-release). The `Publish updater assets` GitHub Actions workflow then builds the launcher and apps, generates `updates.txt` with SHA-256 hashes, and attaches the manifest plus executable downloads to that release. For an already-published release, run the workflow manually from **Actions → Publish updater assets → Run workflow** and enter its tag (the current release tag is `New`).
 
 A latest release without `updates.txt` will not provide automatic updates.
 
