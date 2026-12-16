@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationIcon>..\Assets\launcher.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\Assets\canvas.png" LogicalName="BetterCanvas.png" />
+    <EmbeddedResource Include="..\payload\BetterCanvas.exe" LogicalName="BetterCanvas.exe" />
+    <EmbeddedResource Include="..\Assets\deck.png" LogicalName="BetterDeck.png" />
+    <EmbeddedResource Include="..\Assets\grid.png" LogicalName="BetterGrid.png" />
+    <EmbeddedResource Include="..\Assets\calculator.png" LogicalName="BetterCalculator.png" />
+    <EmbeddedResource Include="..\Assets\notepad.png" LogicalName="BetterNotepad.png" />
+    <EmbeddedResource Include="..\Assets\explorer.png" LogicalName="BetterExplorer.png" />
+    <EmbeddedResource Include="..\payload\BetterNotepad.exe" LogicalName="BetterNotepad.exe" />
+    <EmbeddedResource Include="..\payload\BetterExplorer.exe" LogicalName="BetterExplorer.exe" />
+    <EmbeddedResource Include="..\payload\BetterCalculator.exe" LogicalName="BetterCalculator.exe" />
+    <EmbeddedResource Include="..\payload\BetterGrid.exe" LogicalName="BetterGrid.exe" />
+    <EmbeddedResource Include="..\payload\BetterDeck.exe" LogicalName="BetterDeck.exe" />
+  </ItemGroup>
+</Project>

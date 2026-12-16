@@ -1,0 +1,7 @@
+BETTER LAUNCHER — IMGUI EDITION
+
+Open BetterLauncher_ImGui and run build.ps1 in PowerShell on Windows.
+Read BetterLauncher_ImGui/README.md for prerequisites and details.
+
+The original BetterLauncher source is included in the BetterLauncher folder.
+The ImGui launcher uses Dear ImGui (official upstream source fetched by CMake).

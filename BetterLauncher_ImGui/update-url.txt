@@ -1,0 +1,1 @@
+# Put the HTTPS address of your updates.txt on the next line (see README.md).
