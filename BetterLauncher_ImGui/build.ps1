@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $root = Resolve-Path "..\BetterLauncher"
-# Build the six Better apps as self-contained Windows executables.
+# Build the Better apps as self-contained Windows executables.
 & "$root\build.ps1"
 if ($LASTEXITCODE -ne 0) { throw "App payload build failed." }
 cmake -S . -B build -A x64

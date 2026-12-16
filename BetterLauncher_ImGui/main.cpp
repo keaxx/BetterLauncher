@@ -14,6 +14,7 @@
 #include <array>
 #include <thread>
 #include <atomic>
+#include <wincodec.h>
 #include "updater.h"
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -41,7 +42,10 @@ static App apps[] = {
     {"Better Calculator","BetterCalculator.exe","Everyday and scientific calculations.","1.3.0","±",{0.57f,0.48f,0.86f,1},false},
     {"Better Grid","BetterGrid.exe","A lightweight spreadsheet workspace.","1.3.0","Σ",{0.39f,0.69f,0.39f,1},false},
     {"Better Deck","BetterDeck.exe","Build and present your ideas.","1.3.0","D",{0.83f,0.40f,0.38f,1},false},
-    {"Better Canvas","BetterCanvas.exe","A simple layer-based image editor.","1.0.0","C",{0.34f,0.52f,0.82f,1},false}
+    {"Better Canvas","BetterCanvas.exe","A simple layer-based image editor.","2.0.1","C",{0.34f,0.52f,0.82f,1},false},
+    {"Better Clock","BetterClock.exe","Clock and stopwatch.","1.0.0","T",{0.90f,0.59f,0.20f,1},false},
+    {"Better Converter","BetterConverter.exe","Convert everyday units.","1.0.0","U",{0.16f,0.65f,0.75f,1},false},
+    {"Better Passwords","BetterPasswords.exe","Generate strong passwords.","1.0.0","P",{0.75f,0.31f,0.59f,1},false}
 };
 static int selected = 0;
 static int section = 0;
@@ -111,8 +115,8 @@ static bool SoftButton(const char* label, ImVec2 size, ImU32 color, ImU32 hover,
 }
 // ---- Updates ----
 // Raise this for every launcher release (make-update.ps1 reads it).
-static const char* kLauncherVersion = "5.2.0";
-static const int kAppCount = 6;
+static const char* kLauncherVersion = "5.3.0";
+static const int kAppCount = 9;
 static fs::path exeFile;
 static std::string installedVersion[kAppCount];
 static std::vector<upd::Entry> manifest;
@@ -237,6 +241,44 @@ static void FirstMainScreen() {
     RefreshVersions();
     CheckForUpdates();
 }
+// ---- App icons: PNGs embedded through app.rc ----
+static ID3D11ShaderResourceView* icons[9] = {};
+static ID3D11ShaderResourceView* LoadIcon256(IWICImagingFactory* wic, const wchar_t* name) {
+    HRSRC res = FindResourceW(nullptr, name, MAKEINTRESOURCEW(10)); // 10 = RCDATA
+    if (!res) return nullptr;
+    BYTE* data = (BYTE*)LockResource(LoadResource(nullptr, res));
+    IWICStream* stream = nullptr; IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* frame = nullptr;
+    IWICFormatConverter* conv = nullptr; ID3D11ShaderResourceView* view = nullptr;
+    std::vector<BYTE> px(256 * 256 * 4);
+    if (SUCCEEDED(wic->CreateStream(&stream)) &&
+        SUCCEEDED(stream->InitializeFromMemory(data, SizeofResource(nullptr, res))) &&
+        SUCCEEDED(wic->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
+        SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(conv->CopyPixels(nullptr, 256 * 4, (UINT)px.size(), px.data()))) {
+        // Full mip chain so the small card icons stay sharp.
+        D3D11_TEXTURE2D_DESC td = {}; td.Width = td.Height = 256; td.ArraySize = 1; td.SampleDesc.Count = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        ID3D11Texture2D* tex = nullptr;
+        if (SUCCEEDED(g_device->CreateTexture2D(&td, nullptr, &tex))) {
+            if (SUCCEEDED(g_device->CreateShaderResourceView(tex, nullptr, &view))) {
+                g_context->UpdateSubresource(tex, 0, nullptr, px.data(), 256 * 4, 0);
+                g_context->GenerateMips(view);
+            }
+            tex->Release();
+        }
+    }
+    if (conv) conv->Release(); if (frame) frame->Release(); if (dec) dec->Release(); if (stream) stream->Release();
+    return view;
+}
+static void LoadIcons() {
+    static const wchar_t* names[9] = {L"NOTEPAD",L"EXPLORER",L"CALCULATOR",L"GRID",L"DECK",L"CANVAS",L"CLOCK",L"CONVERTER",L"PASSWORDS"};
+    IWICImagingFactory* wic = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return;
+    for (int i = 0; i < 9; i++) icons[i] = LoadIcon256(wic, names[i]);
+    wic->Release();
+}
 static void AppCard(int idx, float w) {
     App& a=apps[idx]; ImGui::PushID(idx);
     ImVec2 p=ImGui::GetCursorScreenPos();
@@ -246,9 +288,12 @@ static void AppCard(int idx, float w) {
     ImU32 edge=hover?IM_COL32(61,78,82,255):IM_COL32(43,52,59,255);
     d->AddRect(p,ImVec2(p.x+w,p.y+238),edge,15,0,1);
     ImVec2 ip(p.x+18,p.y+18);
+    if(icons[idx]) d->AddImage((ImTextureID)(intptr_t)icons[idx],ImVec2(p.x+14,p.y+12),ImVec2(p.x+74,p.y+72));
+    else {
     RoundedRect(d,ip,ImVec2(48,48),ImGui::ColorConvertFloat4ToU32(a.tint),12);
     ImVec2 gs=ImGui::CalcTextSize(a.glyph);
     d->AddText(ImVec2(ip.x+(48-gs.x)*.5f,ip.y+(48-gs.y)*.5f-1),IM_COL32(255,255,255,255),a.glyph);
+    }
     d->AddText(ImVec2(p.x+18,p.y+82),IM_COL32(239,243,245,255),a.name);
     d->AddText(ImVec2(p.x+18,p.y+108),IM_COL32(151,162,170,255),a.description);
     d->AddText(ImVec2(p.x+18,p.y+139),IM_COL32(112,126,136,255),installedVersion[idx].empty()?a.version:installedVersion[idx].c_str());
@@ -449,7 +494,7 @@ static void RenderUI() {
     ImGui::InputTextWithHint("##search","Search applications...",searchText,sizeof(searchText));
     ImGui::SetCursorPos(ImVec2((float)g_width-240-226,48));
     if(section==2) {
-        if(SoftButton("Update all",ImVec2(112,36),IM_COL32(42,151,123,255),IM_COL32(51,177,143,255))) UpdateApps({0,1,2,3,4,5});
+        if(SoftButton("Update all",ImVec2(112,36),IM_COL32(42,151,123,255),IM_COL32(51,177,143,255))) UpdateApps({0,1,2,3,4,5,6,7,8});
         ImGui::SetCursorPos(ImVec2((float)g_width-118-226,48));
         if(SoftButton("Check again",ImVec2(96,36),IM_COL32(43,52,59,255),IM_COL32(61,72,80,255))) CheckForUpdates();
     } else if(SoftButton("Install all",ImVec2(112,36),IM_COL32(42,151,123,255),IM_COL32(51,177,143,255))) {
@@ -470,7 +515,7 @@ static void RenderUI() {
             top=292;
         }
     }
-    for(int i=0;i<6;i++) {
+    for(int i=0;i<kAppCount;i++) {
         bool match=(!searchText[0] || std::string(apps[i].name).find(searchText)!=std::string::npos);
         if(section==1 && !Installed(apps[i])) match=false;
         if(section==2 && !AppUpdate(i)) match=false;
@@ -535,6 +580,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int) {
     DwmSetWindowAttribute(hwnd, 33, &cornerPreference, sizeof(cornerPreference));
     IMGUI_CHECKVERSION(); ImGui::CreateContext(); ApplyStyle();
     ImGui_ImplWin32_Init(hwnd); ImGui_ImplDX11_Init(g_device,g_context);
+    LoadIcons();
     bool done=false, mainStarted=false; MSG msg;
     while(!done) {
         while(PeekMessage(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessage(&msg);if(msg.message==WM_QUIT)done=true;}
@@ -552,6 +598,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int) {
         g_swap->Present(1,0);
     }
     cancelJobs=true; if(worker.joinable()) worker.join();
+    for(auto* v:icons) if(v) v->Release();
     CoUninitialize();
     ImGui_ImplDX11_Shutdown();ImGui_ImplWin32_Shutdown();ImGui::DestroyContext();CleanupDevice();
     DestroyWindow(hwnd);UnregisterClass(wc.lpszClassName,wc.hInstance);return 0;
