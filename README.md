@@ -62,7 +62,7 @@ For the original launcher, open the `BetterLauncher` directory in Visual Studio 
 
 ## Automatic updates
 
-The ImGui edition checks the latest GitHub release for `updates.txt) and uses its update manifest to update the launcher and installed apps. Downloads use HTTPS and are checked against the SHA-256 values in the manifest.
+The ImGui edition checks the latest GitHub release for `updates.txt` and uses its update manifest to update the launcher and installed apps. Downloads use HTTPS and are checked against the SHA-256 values in the manifest.
 
 ### Publishing an update
 
