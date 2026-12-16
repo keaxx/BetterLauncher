@@ -42,7 +42,7 @@ inline std::string ReadSetting(const fs::path& file) {
     return {};
 }
 // HTTPS only. Removes the partial file if anything fails.
-inline bool Download(const std::wstring& url, const fs::path& dest, const std::atomic<bool>& cancel) {
+inline bool Download(const std::wstring& url, const fs::path& dest, const std::atomic<bool>& cancel, std::atomic<float>* progress = nullptr) {
     URL_COMPONENTS uc = {}; uc.dwStructSize = sizeof(uc);
     uc.dwSchemeLength = uc.dwHostNameLength = uc.dwUrlPathLength = uc.dwExtraInfoLength = (DWORD)-1;
     if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) return false;
@@ -61,10 +61,14 @@ inline bool Download(const std::wstring& url, const fs::path& dest, const std::a
         if (status == 200) {
             std::ofstream out(dest, std::ios::binary | std::ios::trunc);
             std::vector<char> buf(65536); DWORD got = 0;
+            DWORD total = 0, done = 0, len = sizeof(total);
+            WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &total, &len, WINHTTP_NO_HEADER_INDEX);
             while (out && !cancel) {
                 if (!WinHttpReadData(request, buf.data(), (DWORD)buf.size(), &got)) break;
                 if (got == 0) { ok = true; break; }
                 out.write(buf.data(), got);
+                done += got;
+                if (progress && total) *progress = (float)done / (float)total;
             }
             out.close();
             if (out.fail()) ok = false;
@@ -97,8 +101,8 @@ inline std::string Sha256(const fs::path& file) {
     for (unsigned char b : digest) { std::snprintf(two, sizeof(two), "%02x", b); hex += two; }
     return hex;
 }
-inline bool DownloadVerified(const Entry& e, const fs::path& dest, const std::atomic<bool>& cancel) {
-    if (!Download(e.url, dest, cancel)) return false;
+inline bool DownloadVerified(const Entry& e, const fs::path& dest, const std::atomic<bool>& cancel, std::atomic<float>* progress = nullptr) {
+    if (!Download(e.url, dest, cancel, progress)) return false;
     if (Sha256(dest) == e.sha256) return true;
     std::error_code ec; fs::remove(dest, ec);
     return false;
