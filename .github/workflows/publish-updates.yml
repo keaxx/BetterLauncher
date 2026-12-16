@@ -1,0 +1,39 @@
+name: Publish updater assets
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-update-assets:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the released source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build launcher and app payloads
+        shell: pwsh
+        run: .\BetterLauncher_ImGui\build.ps1
+
+      - name: Generate updates.txt and verified release files
+        shell: pwsh
+        run: .\BetterLauncher_ImGui\make-update.ps1
+
+      - name: Upload updater assets to the published release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: BetterLauncher_ImGui/release/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
