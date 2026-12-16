@@ -33,18 +33,24 @@ The current native launcher is in [`BetterLauncher_ImGui/`](BetterLauncher_ImGui
 
 The original launcher source remains available in [`BetterLauncher/`](BetterLauncher/).
 
-## Build
+## Build and install
 
 **Target:** Windows 10/11, x64.
 
+### One-click build and install
+
+Run [`Install-BetterLauncher.bat`](Install-BetterLauncher.bat) from the repository root. It runs the build, installs the launcher and its app payload under `%LOCALAPPDATA%\Programs\BetterLauncher`, creates Start Menu and Desktop shortcuts, and starts the launcher.
+
+Visual Studio Code is not required. The native C++ build still requires Visual Studio 2022 Build Tools with **Desktop development with C++**, CMake, the .NET 8 SDK, and internet access for the first CMake configure. The script checks for the build tools and reports missing requirements.
+
 ### Requirements
 
-- Visual Studio 2022 with **Desktop development with C++**
+- Visual Studio 2022 Build Tools with **Desktop development with C++**
 - CMake
 - .NET 8 SDK
 - Internet access for the first CMake configure (Dear ImGui is fetched from its official upstream repository)
 
-### Build the ImGui edition
+### Manual build
 
 1. Open PowerShell.
 2. Change to the `BetterLauncher_ImGui` directory.
@@ -90,6 +96,8 @@ The ToS text and version are maintained in `BetterLauncher_ImGui/main.cpp`.
 BetterLauncher/
 ├── BetterLauncher/          # Original launcher and Better app source
 ├── BetterLauncher_ImGui/    # Native Dear ImGui launcher
+├── Install-BetterLauncher.bat
+├── Install-BetterLauncher.ps1
 └── START_HERE.txt           # Quick-start instructions
 ```
 
