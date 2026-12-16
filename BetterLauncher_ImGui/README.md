@@ -23,13 +23,14 @@ Run `dist\BetterLauncher.exe`. Keep the `payload` folder beside the launcher; it
 - The Terms of Service appear until accepted. Acceptance is stored in `%LOCALAPPDATA%\BetterLauncher\terms-accepted.txt`; delete that file to see them again.
 - Edit `kTerms` in `main.cpp` to change the text, and raise `kTermsVersion` to ask users again.
 
-## Publishing updates
-1. Create a public GitHub repository for releases.
-2. Put this line in `update-url.txt` (replace USER and REPO), then build and give people that build:
-   `https://github.com/USER/REPO/releases/latest/download/updates.txt`
-3. For a new release, raise `<Version>` in the app's `.csproj` and/or `kLauncherVersion` in `main.cpp`, then run:
-   `.\build.ps1`
-   `.\make-update.ps1 -BaseUrl https://github.com/USER/REPO/releases/latest/download`
-4. Create a GitHub release and upload every file from the `release` folder.
+## Automatic updates
+Every start, the launcher reads `updates.txt` from the newest release of https://github.com/keaxx/BetterLauncher, shows an update screen, updates itself and installed apps, and restarts if the launcher changed.
+
+## Publishing an update
+1. Raise `<Version>` in the changed app's `.csproj`. For launcher changes, raise `kLauncherVersion` in `main.cpp`.
+2. Run `.\build.ps1`, then `.\make-update.ps1`.
+3. Create a GitHub release and upload **every file** from the `release` folder. Publish it as the latest release, not a draft or pre-release.
+
+A latest release without `updates.txt` (for example a source ZIP only) means nobody gets updates.
 
 Downloads are HTTPS only and checked against the SHA-256 in `updates.txt`. That catches broken files, but not someone who takes over your GitHub account, so protect it with two-factor login.

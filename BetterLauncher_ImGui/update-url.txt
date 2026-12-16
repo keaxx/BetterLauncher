@@ -1,1 +1,2 @@
-# Put the HTTPS address of your updates.txt on the next line (see README.md).
+# Address of updates.txt in the newest GitHub release.
+https://github.com/keaxx/BetterLauncher/releases/latest/download/updates.txt

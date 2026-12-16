@@ -114,8 +114,11 @@ static bool SoftButton(const char* label, ImVec2 size, ImU32 color, ImU32 hover,
     return hit;
 }
 // ---- Updates ----
+enum class Screen { Loading, Terms, Update, Main };
+static Screen screen = Screen::Loading;
+static const char* kUpdateUrl = "https://github.com/keaxx/BetterLauncher/releases/latest/download/updates.txt";
 // Raise this for every launcher release (make-update.ps1 reads it).
-static const char* kLauncherVersion = "5.3.0";
+static const char* kLauncherVersion = "5.4.0";
 static const int kAppCount = 9;
 static fs::path exeFile;
 static std::string installedVersion[kAppCount];
@@ -152,15 +155,16 @@ static int UpdateCount() {
 }
 template <class F> static void StartJob(F job) {
     if (busy) { Notify("Please wait, another task is running"); return; }
-    busy = true; jobFinished = false; jobWasCheck = false; jobRestart = false; jobMessage.clear();
+    busy = true; jobFinished = false; cancelJobs = false; jobWasCheck = false; jobRestart = false; jobMessage.clear();
     worker = std::thread([job] {
         try { job(); } catch (...) { jobMessage = "The task failed"; }
         jobFinished = true;
     });
 }
 static void CheckForUpdates() {
-    std::wstring url = upd::Widen(upd::ReadSetting(exeFile.parent_path() / L"update-url.txt"));
-    if (url.empty()) { updateNote = "Updates are not set up yet (update-url.txt is empty)."; return; }
+    // update-url.txt overrides the built-in address (useful for testing).
+    std::string setting = upd::ReadSetting(exeFile.parent_path() / L"update-url.txt");
+    std::wstring url = upd::Widen(setting.empty() ? std::string(kUpdateUrl) : setting);
     if (busy) return;
     updateNote = "Checking for updates...";
     StartJob([url] {
@@ -192,20 +196,62 @@ static void UpdateApps(const std::vector<int>& which) {
         jobMessage = failed.empty() ? "Update complete" : "Not updated (close it and retry): " + failed;
     });
 }
+// Windows allows renaming a running .exe, but not overwriting it.
+static bool SwapLauncher(const fs::path& fresh) {
+    fs::path old = exeFile; old += L".old";
+    if (!MoveFileExW(exeFile.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) return false;
+    if (MoveFileExW(fresh.c_str(), exeFile.c_str(), 0)) return true;
+    MoveFileExW(old.c_str(), exeFile.c_str(), 0);
+    return false;
+}
 static void UpdateLauncher() {
     const upd::Entry* found = LauncherUpdate();
     if (!found) return;
     upd::Entry e = *found;
     StartJob([e] {
-        fs::path fresh = exeFile, old = exeFile; fresh += L".new"; old += L".old";
+        fs::path fresh = exeFile; fresh += L".new";
         if (!upd::DownloadVerified(e, fresh, cancelJobs)) { jobMessage = "Launcher download failed"; return; }
-        // Windows allows renaming a running .exe, but not overwriting it.
-        if (MoveFileExW(exeFile.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-            if (MoveFileExW(fresh.c_str(), exeFile.c_str(), 0)) { jobRestart = true; return; }
-            MoveFileExW(old.c_str(), exeFile.c_str(), 0);
-        }
+        if (SwapLauncher(fresh)) { jobRestart = true; return; }
         std::error_code ec; fs::remove(fresh, ec);
         jobMessage = "Could not replace the launcher (is its folder read-only?)";
+    });
+}
+// ---- Automatic update at startup ----
+struct Task { std::string label; upd::Entry entry; fs::path target; bool launcher; };
+static std::vector<Task> tasks; // filled before the worker starts, read-only while it runs
+static std::atomic<int> taskIndex{0};
+static std::atomic<float> taskProgress{0.f};
+
+static fs::path AttemptFile() { return appDir.parent_path() / L"launcher-update.txt"; }
+static void StartAutoUpdate() {
+    tasks.clear(); taskIndex = 0; taskProgress = 0.f;
+    std::error_code ec;
+    for (int i = 0; i < kAppCount; i++) {
+        if (const upd::Entry* e = AppUpdate(i)) tasks.push_back({apps[i].name, *e, appDir / apps[i].exe, false});
+        // Apps added by a newer launcher are not in the payload folder yet.
+        const upd::Entry* m = FindEntry(apps[i].exe);
+        if (m && !fs::exists(payloadDir / apps[i].exe, ec)) tasks.push_back({apps[i].name, *m, payloadDir / apps[i].exe, false});
+    }
+    // Launcher goes last because it restarts. Each download is tried once, so a release
+    // with a wrong version number cannot cause an endless restart loop.
+    if (const upd::Entry* e = LauncherUpdate())
+        if (upd::ReadSetting(AttemptFile()) != e->sha256) tasks.push_back({"Better Launcher", *e, exeFile, true});
+    if (tasks.empty()) { screen = Screen::Main; return; }
+    StartJob([] {
+        std::string failed; std::error_code ec;
+        for (size_t i = 0; i < tasks.size() && !cancelJobs; i++) {
+            const Task& t = tasks[i];
+            taskIndex = (int)i; taskProgress = 0.f;
+            fs::create_directories(t.target.parent_path(), ec);
+            fs::path fresh = t.target; fresh += L".new";
+            bool ok = upd::DownloadVerified(t.entry, fresh, cancelJobs, &taskProgress);
+            if (ok && t.launcher) {
+                ok = SwapLauncher(fresh);
+                if (ok) { std::ofstream(AttemptFile()) << t.entry.sha256; jobRestart = true; }
+            } else if (ok) ok = MoveFileExW(fresh.c_str(), t.target.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+            if (!ok) { fs::remove(fresh, ec); failed += (failed.empty() ? "" : ", ") + t.label; }
+        }
+        jobMessage = cancelJobs ? "Update skipped" : failed.empty() ? "Everything is up to date" : "Not updated: " + failed;
     });
 }
 static void PollJob(HWND hwnd) {
@@ -216,8 +262,12 @@ static void PollJob(HWND hwnd) {
             manifest = jobManifest; RefreshVersions();
             int n = UpdateCount();
             updateNote = n ? std::to_string(n) + " update(s) available" : "Everything is up to date";
-            if (n) Notify(updateNote);
-        } else updateNote = "Could not check for updates. Check your connection and try again.";
+            if (screen == Screen::Update) StartAutoUpdate();
+            else if (n) Notify(updateNote);
+        } else {
+            updateNote = "Could not check for updates. Check your connection and try again.";
+            if (screen == Screen::Update) { screen = Screen::Main; Notify("Could not check for updates"); }
+        }
         return;
     }
     RefreshVersions();
@@ -228,6 +278,7 @@ static void PollJob(HWND hwnd) {
     }
     int n = UpdateCount();
     updateNote = n ? std::to_string(n) + " update(s) available" : "Everything is up to date";
+    if (screen == Screen::Update) screen = Screen::Main;
     Notify(jobMessage);
 }
 // Runs once, the first time the main screen is shown (so only after the terms are accepted).
@@ -239,6 +290,7 @@ static void FirstMainScreen() {
         std::ofstream(marker) << "1"; // so a deleted shortcut stays deleted
     }
     RefreshVersions();
+    screen = Screen::Update;
     CheckForUpdates();
 }
 // ---- App icons: PNGs embedded through app.rc ----
@@ -336,8 +388,6 @@ static void ApplyStyle() {
 // ---- Startup: loading screen and Terms of Service ----
 // Raise kTermsVersion after changing the terms so everyone is asked again.
 static const int kTermsVersion = 2;
-enum class Screen { Loading, Terms, Main };
-static Screen screen = Screen::Loading;
 static bool termsAccepted = false;
 static bool termsScrolled = false;
 static bool termsChecked = false;
@@ -462,6 +512,31 @@ static void RenderTerms() {
             if (!SaveAcceptance()) Notify("Could not save your choice; you will be asked again");
         }
         ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+static void RenderUpdate() {
+    BeginFullScreen("Updating");
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    ImVec2 c((float)g_width * .5f, (float)g_height * .5f);
+    bool downloading = busy && !jobWasCheck && !tasks.empty();
+    float angle = (float)ImGui::GetTime() * 4.f;
+    d->PathArcTo(ImVec2(c.x, c.y - 110), 40, angle, angle + 4.2f, 40);
+    d->PathStroke(IM_COL32(55,197,158,255), 0, 4.f);
+    CenteredText(downloading ? "Updating" : "Checking for updates", c.y - 36, ImVec4(.91f,.93f,.94f,1), 1.7f);
+    if (downloading) {
+        int i = taskIndex; float p = std::min(taskProgress.load(), 1.f);
+        ImVec2 bar(c.x - 160, c.y + 24);
+        RoundedRect(d, bar, ImVec2(320,6), IM_COL32(35,43,50,255), 3);
+        if (p > 0.f) RoundedRect(d, bar, ImVec2(320 * p,6), IM_COL32(55,197,158,255), 3);
+        std::string line = tasks[i].label + " " + tasks[i].entry.version + "  (" + std::to_string(i + 1) + " of " +
+                           std::to_string(tasks.size()) + ")  " + std::to_string((int)(p * 100)) + "%";
+        CenteredText(line.c_str(), c.y + 46, ImVec4(.53f,.59f,.63f,1));
+    }
+    ImGui::SetCursorPos(ImVec2(c.x - 60, c.y + 96));
+    if (SoftButton("Skip", ImVec2(120,36), IM_COL32(43,52,59,255), IM_COL32(61,72,80,255))) {
+        if (downloading) cancelJobs = true; // screen closes when the worker stops
+        else screen = Screen::Main;
     }
     ImGui::End();
 }
@@ -591,6 +666,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int) {
         ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
         if(screen==Screen::Loading) RenderLoading();
         else if(screen==Screen::Terms) RenderTerms();
+        else if(screen==Screen::Update) RenderUpdate();
         else RenderUI();
         ImGui::Render();
         const float clear[4]={.055f,.067f,.078f,1.f}; g_context->OMSetRenderTargets(1,&g_target,nullptr);

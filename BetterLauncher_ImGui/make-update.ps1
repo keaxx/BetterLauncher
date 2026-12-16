@@ -1,5 +1,5 @@
 # Collects the files for a release and writes updates.txt. Run build.ps1 first.
-param([Parameter(Mandatory)][string]$BaseUrl)
+param([string]$BaseUrl = "https://github.com/keaxx/BetterLauncher/releases/latest/download")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $BaseUrl = $BaseUrl.TrimEnd('/')
