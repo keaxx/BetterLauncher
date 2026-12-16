@@ -26,5 +26,8 @@ Publish 'apps\BetterCalculator\BetterCalculator.csproj' 'x64' 'payload'
 Publish 'apps\BetterGrid\BetterGrid.csproj' 'x64' 'payload'
 Publish 'apps\BetterDeck\BetterDeck.csproj' 'x64' 'payload'
 Publish 'apps\BetterCanvas\BetterCanvas.csproj' 'x64' 'payload'
+Publish 'apps\BetterClock\BetterClock.csproj' 'x64' 'payload'
+Publish 'apps\BetterConverter\BetterConverter.csproj' 'x64' 'payload'
+Publish 'apps\BetterPasswords\BetterPasswords.csproj' 'x64' 'payload'
 Publish 'Launcher\BetterLauncher.csproj' 'AnyCPU' 'dist'
 Write-Host "Done: $PSScriptRoot\dist\BetterLauncher.exe"

@@ -13,14 +13,14 @@ static class Program
     }
 }
 
-enum Tool { Move, Brush, Eraser, Fill, Picker, Line, Rectangle, Ellipse, Text, Crop }
+enum Tool { Move, Brush, Eraser, Fill, Picker, Line, Rectangle, Ellipse, Text, Crop, Select, Gradient, Hand, Zoom }
 
 sealed class Surface : Panel
 {
     public Surface() { DoubleBuffered = true; ResizeRedraw = true; }
 }
 
-sealed record Snapshot(List<Layer> Layers, int Active, Size Size)
+sealed record Snapshot(List<Layer> Layers, int Active, Size Size, string Label)
 {
     public long Bytes => 4L * Size.Width * Size.Height * Layers.Count;
     public void Dispose() => Layers.ForEach(l => l.Bmp.Dispose());
@@ -28,8 +28,8 @@ sealed record Snapshot(List<Layer> Layers, int Active, Size Size)
 
 sealed class CanvasForm : Form
 {
-    static readonly Color Back = Color.FromArgb(14, 20, 24), Bar = Color.FromArgb(22, 31, 37), Accent = Color.FromArgb(20, 160, 133);
-    static readonly Keys[] ToolKeys = { Keys.V, Keys.B, Keys.E, Keys.G, Keys.I, Keys.L, Keys.R, Keys.O, Keys.T, Keys.C };
+    static readonly Color Back = Color.FromArgb(40, 40, 40), Bar = Color.FromArgb(58, 58, 58), Accent = Color.FromArgb(70, 140, 230);
+    static readonly Keys[] ToolKeys = { Keys.V, Keys.B, Keys.E, Keys.G, Keys.I, Keys.L, Keys.R, Keys.O, Keys.T, Keys.C, Keys.M, Keys.J, Keys.H, Keys.Z };
 
     Document doc;
     string projectPath;
@@ -37,7 +37,11 @@ sealed class CanvasForm : Form
     float zoom = 1;
     Tool tool = Tool.Brush;
     Color color = Color.Black;
-    Point start, last;
+    Point start, last, panMouse, panScroll;
+    Color background = Color.White;
+    Rectangle selection;
+    readonly Button swatch2 = new() { Width = 40, Height = 28, FlatStyle = FlatStyle.Flat, BackColor = Color.White };
+    readonly ListBox history = new() { Dock = DockStyle.Top, Height = 170, IntegralHeight = false, BackColor = Bar, ForeColor = Color.White, BorderStyle = BorderStyle.None };
     readonly List<Snapshot> undo = new(), redo = new();
 
     readonly Panel viewport = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Back };
@@ -55,6 +59,7 @@ sealed class CanvasForm : Form
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
+        ToolStripManager.Renderer = new DarkRenderer();
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath);
         Font = new Font("Segoe UI", 9.5f);
         ClientSize = new Size(1200, 760);
@@ -109,7 +114,14 @@ sealed class CanvasForm : Form
             using var dialog = new ColorDialog { Color = color, FullOpen = true };
             if (dialog.ShowDialog(this) == DialogResult.OK) color = swatch.BackColor = dialog.Color;
         };
-        options.Controls.AddRange(new Control[] { new Label { Text = "Color", AutoSize = true, Margin = new Padding(3, 7, 3, 0) }, swatch, new Label { Text = "Size", AutoSize = true, Margin = new Padding(16, 7, 3, 0) }, brushSize });
+        swatch2.Click += (_, _) =>
+        {
+            using var dialog = new ColorDialog { Color = background, FullOpen = true };
+            if (dialog.ShowDialog(this) == DialogResult.OK) background = swatch2.BackColor = dialog.Color;
+        };
+        options.BackColor = Bar;
+        options.ForeColor = Color.White;
+        options.Controls.AddRange(new Control[] { new Label { Text = "Color", AutoSize = true, Margin = new Padding(3, 7, 3, 0) }, swatch, swatch2, new Label { Text = "Size", AutoSize = true, Margin = new Padding(16, 7, 3, 0) }, brushSize });
 
         var side = new Panel { Dock = DockStyle.Right, Width = 240, BackColor = Bar, ForeColor = Color.White };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 108 };
@@ -121,10 +133,20 @@ sealed class CanvasForm : Form
         LayerButton(buttons, "Merge down", MergeDown);
         side.Controls.Add(list);
         side.Controls.Add(new Label { Dock = DockStyle.Top, Height = 28, Text = "LAYERS", TextAlign = ContentAlignment.MiddleLeft });
+        side.Controls.Add(history);
+        side.Controls.Add(new Label { Dock = DockStyle.Top, Height = 28, Text = "HISTORY", TextAlign = ContentAlignment.MiddleLeft });
         side.Controls.Add(opacity);
         side.Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 22, Text = "Opacity" });
         side.Controls.Add(buttons);
 
+        history.SelectedIndexChanged += (_, _) =>
+        {
+            int target = history.SelectedIndex;
+            if (refreshing || dragging || target < 0) return;
+            while (undo.Count > target) Step(undo, redo);
+            while (undo.Count < target && redo.Count > 0) Step(redo, undo);
+        };
+        viewport.Resize += (_, _) => Center();
         list.SelectedIndexChanged += (_, _) =>
         {
             if (refreshing || dragging || list.SelectedIndex < 0) return;
@@ -136,12 +158,12 @@ sealed class CanvasForm : Form
         list.ItemCheck += (_, e) =>
         {
             if (refreshing) return;
-            Push();
+            Push("Visibility");
             doc.Layers[doc.Layers.Count - 1 - e.Index].Visible = e.NewValue == CheckState.Checked;
             surface.Invalidate();
         };
-        opacity.MouseDown += (_, _) => Push();
-        opacity.KeyDown += (_, _) => Push();
+        opacity.MouseDown += (_, _) => Push("Opacity");
+        opacity.KeyDown += (_, _) => Push("Opacity");
         opacity.ValueChanged += (_, _) => { if (!refreshing) { doc.Current.Opacity = opacity.Value; dirty = true; surface.Invalidate(); } };
 
         surface.Paint += PaintSurface;
@@ -156,7 +178,7 @@ sealed class CanvasForm : Form
         };
         viewport.Controls.Add(surface);
 
-        var bar = new StatusStrip();
+        var bar = new StatusStrip { RenderMode = ToolStripRenderMode.ManagerRenderMode };
         bar.Items.Add(status);
         Controls.Add(viewport);
         Controls.Add(side);
@@ -204,6 +226,27 @@ sealed class CanvasForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
+        if (!dragging && key == Keys.X)
+        {
+            (color, background) = (background, color);
+            (swatch.BackColor, swatch2.BackColor) = (color, background);
+            return true;
+        }
+        if (!dragging && key == Keys.D)
+        {
+            color = swatch.BackColor = Color.Black;
+            background = swatch2.BackColor = Color.White;
+            return true;
+        }
+        if (!dragging && key == (Keys.Control | Keys.D)) { selection = Rectangle.Empty; surface.Invalidate(); return true; }
+        if (!dragging && key == Keys.Delete && !selection.IsEmpty)
+        {
+            Push("Clear");
+            var before = Document.Read(doc.Current.Bmp);
+            Document.Write(doc.Current.Bmp, Mask(before, new int[before.Length]));
+            surface.Invalidate();
+            return true;
+        }
         int index = Array.IndexOf(ToolKeys, key);
         if (index >= 0 && !dragging) { Pick((Tool)index); return true; }
         if (key is Keys.OemOpenBrackets or Keys.OemCloseBrackets)
@@ -238,8 +281,48 @@ sealed class CanvasForm : Form
         redo.Clear();
         doc = next;
         projectPath = path;
+        selection = Rectangle.Empty;
         dirty = false;
         RefreshAll();
+    }
+
+    void RefreshHistory()
+    {
+        bool was = refreshing;
+        refreshing = true;
+        history.Items.Clear();
+        history.Items.Add("Start");
+        foreach (var step in undo) history.Items.Add(step.Label);
+        for (int i = redo.Count - 1; i >= 0; i--) history.Items.Add(redo[i].Label);
+        history.SelectedIndex = undo.Count;
+        refreshing = was;
+    }
+
+    void Center() => surface.Location = new Point(
+        Math.Max(0, (viewport.ClientSize.Width - surface.Width) / 2) + viewport.AutoScrollPosition.X,
+        Math.Max(0, (viewport.ClientSize.Height - surface.Height) / 2) + viewport.AutoScrollPosition.Y);
+
+    // Puts back every pixel outside the selection.
+    int[] Mask(int[] before, int[] after)
+    {
+        if (selection.IsEmpty) return after;
+        var result = (int[])before.Clone();
+        for (int y = selection.Top; y < selection.Bottom; y++)
+            Array.Copy(after, y * doc.Size.Width + selection.Left, result, y * doc.Size.Width + selection.Left, selection.Width);
+        return result;
+    }
+
+    void Gradient()
+    {
+        var before = Document.Read(doc.Current.Bmp);
+        var after = new int[before.Length];
+        float dx = last.X - start.X, dy = last.Y - start.Y, length = dx * dx + dy * dy;
+        for (int i = 0; i < after.Length; i++)
+        {
+            float t = Math.Clamp(((i % doc.Size.Width - start.X) * dx + (i / doc.Size.Width - start.Y) * dy) / length, 0f, 1f);
+            after[i] = Color.FromArgb((int)(color.R + (background.R - color.R) * t), (int)(color.G + (background.G - color.G) * t), (int)(color.B + (background.B - color.B) * t)).ToArgb();
+        }
+        Document.Write(doc.Current.Bmp, Mask(before, after));
     }
 
     void RefreshAll()
@@ -253,6 +336,9 @@ sealed class CanvasForm : Form
         Text = $"{(projectPath == null ? "Untitled" : Path.GetFileName(projectPath))} - Better Canvas";
         status.Text = $"{doc.Size.Width} x {doc.Size.Height}   {zoom:P0}";
         surface.Size = new Size(Math.Max(1, (int)(doc.Size.Width * zoom)), Math.Max(1, (int)(doc.Size.Height * zoom)));
+        selection.Intersect(new Rectangle(Point.Empty, doc.Size));
+        Center();
+        RefreshHistory();
         surface.Invalidate();
     }
 
@@ -266,11 +352,11 @@ sealed class CanvasForm : Form
 
     void Fit() => SetZoom(Math.Min(1f, Math.Min((viewport.Width - 20f) / doc.Size.Width, (viewport.Height - 20f) / doc.Size.Height)));
 
-    Snapshot Capture() => new(doc.Layers.Select(l => l.Clone()).ToList(), doc.Active, doc.Size);
+    Snapshot Capture(string label) => new(doc.Layers.Select(l => l.Clone()).ToList(), doc.Active, doc.Size, label);
 
-    void Push()
+    void Push(string label = null)
     {
-        undo.Add(Capture());
+        undo.Add(Capture(label ?? tool.ToString()));
         while (undo.Count > 1 && (undo.Count > 40 || undo.Sum(s => s.Bytes) > 600_000_000))
         {
             undo[0].Dispose();
@@ -279,13 +365,14 @@ sealed class CanvasForm : Form
         redo.ForEach(s => s.Dispose());
         redo.Clear();
         dirty = true;
+        RefreshHistory();
     }
 
     void Step(List<Snapshot> from, List<Snapshot> to)
     {
         if (from.Count == 0) return;
-        to.Add(Capture());
         var state = from[^1];
+        to.Add(Capture(state.Label));
         from.RemoveAt(from.Count - 1);
         doc.Layers.ForEach(l => l.Bmp.Dispose());
         (doc.Layers, doc.Active, doc.Size) = (state.Layers, state.Active, state.Size);
@@ -295,7 +382,7 @@ sealed class CanvasForm : Form
 
     void Insert(Layer layer)
     {
-        Push();
+        Push("New layer");
         doc.Layers.Insert(++doc.Active, layer);
         RefreshAll();
     }
@@ -303,7 +390,7 @@ sealed class CanvasForm : Form
     void DeleteLayer()
     {
         if (doc.Layers.Count == 1) return;
-        Push();
+        Push("Delete layer");
         doc.Current.Bmp.Dispose();
         doc.Layers.RemoveAt(doc.Active);
         doc.Active = Math.Max(0, doc.Active - 1);
@@ -314,7 +401,7 @@ sealed class CanvasForm : Form
     {
         int to = doc.Active + by;
         if (to < 0 || to >= doc.Layers.Count) return;
-        Push();
+        Push("Reorder");
         (doc.Layers[to], doc.Layers[doc.Active]) = (doc.Layers[doc.Active], doc.Layers[to]);
         doc.Active = to;
         RefreshAll();
@@ -323,7 +410,7 @@ sealed class CanvasForm : Form
     void MergeDown()
     {
         if (doc.Active == 0) return;
-        Push();
+        Push("Merge down");
         var top = doc.Current;
         var below = doc.Layers[doc.Active - 1];
         var pair = new Document { Size = doc.Size, Layers = new() { below, top } };
@@ -345,6 +432,7 @@ sealed class CanvasForm : Form
     {
         using var g = Graphics.FromImage(doc.Current.Bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (!selection.IsEmpty) g.SetClip(selection);
         if (tool == Tool.Eraser) g.CompositingMode = CompositingMode.SourceCopy;
         var ink = tool == Tool.Eraser ? Color.Transparent : color;
         float width = (float)brushSize.Value;
@@ -373,6 +461,14 @@ sealed class CanvasForm : Form
         g.PixelOffsetMode = PixelOffsetMode.Half;
         bool moving = dragging && tool == Tool.Move;
         doc.Draw(g, moving ? new Point(last.X - start.X, last.Y - start.Y) : Point.Empty);
+        var shown = dragging && tool == Tool.Select ? Box(start, last) : selection;
+        if (!shown.IsEmpty)
+        {
+            using var black = new Pen(Color.Black, 1 / zoom);
+            using var white = new Pen(Color.White, 1 / zoom) { DashStyle = DashStyle.Dash };
+            g.DrawRectangle(black, shown);
+            g.DrawRectangle(white, shown);
+        }
         if (!dragging) return;
         if (tool == Tool.Crop)
         {
@@ -388,6 +484,15 @@ sealed class CanvasForm : Form
         if (e.Button != MouseButtons.Left) return;
         start = last = ToImage(e.Location);
         bool inside = new Rectangle(Point.Empty, doc.Size).Contains(start);
+        if (tool == Tool.Zoom) { SetZoom(ModifierKeys == Keys.Alt ? zoom / 1.25f : zoom * 1.25f); return; }
+        if (tool == Tool.Hand)
+        {
+            panMouse = Cursor.Position;
+            panScroll = new Point(-viewport.AutoScrollPosition.X, -viewport.AutoScrollPosition.Y);
+            dragging = true;
+            return;
+        }
+        if (tool == Tool.Select) { dragging = true; return; }
         if (tool == Tool.Picker)
         {
             if (!inside) return;
@@ -403,8 +508,9 @@ sealed class CanvasForm : Form
             if (!inside) return;
             Push();
             var pixels = Document.Read(doc.Current.Bmp);
+            var before = (int[])pixels.Clone();
             Filters.Fill(pixels, doc.Size.Width, doc.Size.Height, start, color.ToArgb(), 32);
-            Document.Write(doc.Current.Bmp, pixels);
+            Document.Write(doc.Current.Bmp, Mask(before, pixels));
             surface.Invalidate();
             return;
         }
@@ -414,6 +520,12 @@ sealed class CanvasForm : Form
 
     void Drag(object sender, MouseEventArgs e)
     {
+        if (dragging && tool == Tool.Hand)
+        {
+            var now = Cursor.Position;
+            viewport.AutoScrollPosition = new Point(panScroll.X + panMouse.X - now.X, panScroll.Y + panMouse.Y - now.Y);
+            return;
+        }
         var at = ToImage(e.Location);
         status.Text = $"{doc.Size.Width} x {doc.Size.Height}   {zoom:P0}   {at.X}, {at.Y}";
         if (!dragging) return;
@@ -426,7 +538,13 @@ sealed class CanvasForm : Form
     {
         if (!dragging || e.Button != MouseButtons.Left) return;
         dragging = false;
-        if (tool == Tool.Move && start != last)
+        if (tool == Tool.Select)
+        {
+            selection = Rectangle.Intersect(Box(start, last), new Rectangle(Point.Empty, doc.Size));
+            if (selection.Width < 2 || selection.Height < 2) selection = Rectangle.Empty;
+        }
+        else if (tool == Tool.Gradient && start != last) { Push(); Gradient(); }
+        else if (tool == Tool.Move && start != last)
         {
             Push();
             var moved = Document.Blank(doc.Size);
@@ -438,6 +556,7 @@ sealed class CanvasForm : Form
         {
             Push();
             using var g = Graphics.FromImage(doc.Current.Bmp);
+            if (!selection.IsEmpty) g.SetClip(selection);
             DrawShape(g);
         }
         else if (tool == Tool.Crop)
@@ -494,8 +613,9 @@ sealed class CanvasForm : Form
 
     void Apply(Func<int[], int[]> filter)
     {
-        Push();
-        Document.Write(doc.Current.Bmp, filter(Document.Read(doc.Current.Bmp)));
+        Push("Filter");
+        var before = Document.Read(doc.Current.Bmp);
+        Document.Write(doc.Current.Bmp, Mask(before, filter((int[])before.Clone())));
         surface.Invalidate();
     }
 
@@ -506,7 +626,7 @@ sealed class CanvasForm : Form
         var slider = new TrackBar { Minimum = min, Maximum = max, Value = 0, TickStyle = TickStyle.None };
         slider.ValueChanged += (_, _) =>
         {
-            Document.Write(doc.Current.Bmp, slider.Value == 0 ? original : filter(original, slider.Value));
+            Document.Write(doc.Current.Bmp, slider.Value == 0 ? original : Mask(original, filter(original, slider.Value)));
             surface.Invalidate();
         };
         bool accepted = Confirm(dialog, slider);
@@ -536,7 +656,8 @@ sealed class CanvasForm : Form
     void ResizeImage()
     {
         if (AskSize("Resize image", doc.Size) is not Size size || size == doc.Size) return;
-        Push();
+        Push("Resize");
+        selection = Rectangle.Empty;
         foreach (var layer in doc.Layers)
         {
             var scaled = Document.Redraw(layer.Bmp, size, new Rectangle(Point.Empty, size));
@@ -549,7 +670,8 @@ sealed class CanvasForm : Form
 
     void Turn(RotateFlipType type)
     {
-        Push();
+        Push("Rotate / flip");
+        selection = Rectangle.Empty;
         doc.Layers.ForEach(l => l.Bmp.RotateFlip(type));
         doc.Size = doc.Layers[0].Bmp.Size;
         RefreshAll();
@@ -616,5 +738,25 @@ sealed class CanvasForm : Form
         bool saved = false;
         Guard(() => saved = SaveProject(false));
         return saved;
+    }
+}
+
+sealed class DarkRenderer : ToolStripRenderer
+{
+    static readonly Color Panel = Color.FromArgb(58, 58, 58), Hover = Color.FromArgb(90, 90, 90);
+    static void Fill(Graphics g, Color c, Rectangle r) { using var b = new SolidBrush(c); g.FillRectangle(b, r); }
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) => Fill(e.Graphics, Panel, e.AffectedBounds);
+    protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (e.Item.Selected || e.Item is ToolStripButton { Checked: true }) Fill(e.Graphics, Hover, new Rectangle(Point.Empty, e.Item.Size));
+    }
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (e.Item.Selected) Fill(e.Graphics, Hover, new Rectangle(Point.Empty, e.Item.Size));
+    }
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = Color.White;
+        base.OnRenderItemText(e);
     }
 }
