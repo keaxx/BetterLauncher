@@ -45,8 +45,14 @@ static App apps[] = {
     {"Better Canvas","BetterCanvas.exe","A simple layer-based image editor.","2.0.1","C",{0.34f,0.52f,0.82f,1},false},
     {"Better Clock","BetterClock.exe","Clock and stopwatch.","1.0.0","T",{0.90f,0.59f,0.20f,1},false},
     {"Better Converter","BetterConverter.exe","Convert everyday units.","1.0.0","U",{0.16f,0.65f,0.75f,1},false},
-    {"Better Passwords","BetterPasswords.exe","Generate strong passwords.","1.0.0","P",{0.75f,0.31f,0.59f,1},false}
+    {"Better Passwords","BetterPasswords.exe","Generate strong passwords.","1.0.0","P",{0.75f,0.31f,0.59f,1},false},
+    {"Better Tasks","BetterTasks.exe","Keep a simple to-do list.","1.0.0","K",{0.29f,0.40f,0.79f,1},false},
+    {"Better Colors","BetterColors.exe","Pick colours from the screen.","1.0.0","H",{0.48f,0.33f,0.78f,1},false},
+    {"Better Photos","BetterPhotos.exe","Browse and view pictures.","1.0.0","V",{0.25f,0.61f,0.36f,1},false},
+    {"Better Focus","BetterFocus.exe","Focus and break timer.","1.0.0","F",{0.80f,0.32f,0.28f,1},false},
+    {"Better Calendar","BetterCalendar.exe","Month view with events.","1.0.0","M",{0.18f,0.56f,0.54f,1},false}
 };
+static constexpr int kAppCount = (int)(sizeof(apps) / sizeof(apps[0]));
 static int selected = 0;
 static int section = 0;
 static char searchText[128] = {};
@@ -118,8 +124,7 @@ enum class Screen { Loading, Terms, Update, Main };
 static Screen screen = Screen::Loading;
 static const char* kUpdateUrl = "https://github.com/keaxx/BetterLauncher/releases/latest/download/updates.txt";
 // Raise this for every launcher release (make-update.ps1 reads it).
-static const char* kLauncherVersion = "5.4.0";
-static const int kAppCount = 9;
+static const char* kLauncherVersion = "5.6.0";
 static fs::path exeFile;
 static std::string installedVersion[kAppCount];
 static std::vector<upd::Entry> manifest;
@@ -294,7 +299,7 @@ static void FirstMainScreen() {
     CheckForUpdates();
 }
 // ---- App icons: PNGs embedded through app.rc ----
-static ID3D11ShaderResourceView* icons[9] = {};
+static ID3D11ShaderResourceView* icons[kAppCount] = {};
 static ID3D11ShaderResourceView* LoadIcon256(IWICImagingFactory* wic, const wchar_t* name) {
     HRSRC res = FindResourceW(nullptr, name, MAKEINTRESOURCEW(10)); // 10 = RCDATA
     if (!res) return nullptr;
@@ -325,10 +330,12 @@ static ID3D11ShaderResourceView* LoadIcon256(IWICImagingFactory* wic, const wcha
     return view;
 }
 static void LoadIcons() {
-    static const wchar_t* names[9] = {L"NOTEPAD",L"EXPLORER",L"CALCULATOR",L"GRID",L"DECK",L"CANVAS",L"CLOCK",L"CONVERTER",L"PASSWORDS"};
+    static const wchar_t* names[] = {L"NOTEPAD",L"EXPLORER",L"CALCULATOR",L"GRID",L"DECK",L"CANVAS",L"CLOCK",L"CONVERTER",L"PASSWORDS",
+        L"TASKS",L"COLORS",L"PHOTOS",L"FOCUS",L"CALENDAR"};
+    static_assert(sizeof(names) / sizeof(names[0]) == kAppCount, "one icon per app");
     IWICImagingFactory* wic = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return;
-    for (int i = 0; i < 9; i++) icons[i] = LoadIcon256(wic, names[i]);
+    for (int i = 0; i < kAppCount; i++) icons[i] = LoadIcon256(wic, names[i]);
     wic->Release();
 }
 static void AppCard(int idx, float w) {
@@ -569,7 +576,10 @@ static void RenderUI() {
     ImGui::InputTextWithHint("##search","Search applications...",searchText,sizeof(searchText));
     ImGui::SetCursorPos(ImVec2((float)g_width-240-226,48));
     if(section==2) {
-        if(SoftButton("Update all",ImVec2(112,36),IM_COL32(42,151,123,255),IM_COL32(51,177,143,255))) UpdateApps({0,1,2,3,4,5,6,7,8});
+        if(SoftButton("Update all",ImVec2(112,36),IM_COL32(42,151,123,255),IM_COL32(51,177,143,255))) {
+            std::vector<int> all; for(int i=0;i<kAppCount;i++) all.push_back(i);
+            UpdateApps(all);
+        }
         ImGui::SetCursorPos(ImVec2((float)g_width-118-226,48));
         if(SoftButton("Check again",ImVec2(96,36),IM_COL32(43,52,59,255),IM_COL32(61,72,80,255))) CheckForUpdates();
     } else if(SoftButton("Install all",ImVec2(112,36),IM_COL32(42,151,123,255),IM_COL32(51,177,143,255))) {

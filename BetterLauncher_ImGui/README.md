@@ -7,7 +7,7 @@ This is a native Windows desktop launcher built with **Dear ImGui + Win32 + Dire
 Requirements:
 - Visual Studio 2022 with **Desktop development with C++**
 - CMake
-- .NET 8 SDK (used to build the six Better apps)
+- .NET 8 SDK (used to build the fourteen Better apps)
 - Internet access on the first CMake configure, to fetch Dear ImGui v1.91.9b
 
 Run `build.ps1` from this folder in PowerShell. It builds the existing Better apps, compiles the native ImGui launcher, and places the launcher and its `payload` folder in `dist`.
