@@ -1,0 +1,69 @@
+name: Publish Calendar Update
+
+on:
+  push:
+    paths:
+      - .github/workflows/publish-calendar-update.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract-build-publish:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Extract the supplied source archive
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE "BetterLauncher_with_calendar.zip"
+          if (!(Test-Path $archive)) { throw "BetterLauncher_with_calendar.zip is missing from the repository root." }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:GITHUB_WORKSPACE -Force
+          if (!(Test-Path "BetterLauncher_ImGui/build.ps1")) { throw "The archive did not contain BetterLauncher_ImGui/build.ps1." }
+          if (!(Test-Path "BetterLauncher/build.ps1")) { throw "The archive did not contain BetterLauncher/build.ps1." }
+
+      - name: Commit extracted source and assets
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add BetterLauncher BetterLauncher_ImGui START_HERE.txt
+          if (git diff --cached --quiet) {
+            Write-Host "The extracted source is already up to date."
+          } else {
+            git commit -m "Add calendar update source and app assets"
+            git push origin HEAD:main
+          }
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build launcher and all app payloads
+        shell: pwsh
+        run: .\BetterLauncher_ImGui\build.ps1
+
+      - name: Generate update manifest and release files
+        shell: pwsh
+        run: .\BetterLauncher_ImGui\make-update.ps1
+
+      - name: Publish release and attach build outputs
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: calendar-update
+          target_commitish: main
+          name: Better Launcher — Calendar Update
+          body_path: RELEASE_NOTES_CALENDAR_UPDATE.md
+          files: |
+            BetterLauncher_ImGui/release/*
+            BetterLauncher_with_calendar.zip
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
